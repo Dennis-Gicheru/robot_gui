@@ -2,6 +2,7 @@
 #include <robotinfo_msgs/RobotInfo10Fields.h>
 #include <geometry_msgs/Twist.h>
 #include <nav_msgs/Odometry.h>
+#include <std_srvs/Trigger.h> // Required for the service call
 #include <opencv2/highgui/highgui.hpp>
 
 #define CVUI_IMPLEMENTATION
@@ -13,21 +14,22 @@ private:
     ros::Subscriber info_sub;
     ros::Subscriber odom_sub;
     ros::Publisher cmd_pub;
+    ros::ServiceClient dist_client; // Service Client
 
     std::string display_text = "No Data Received";
+    std::string distance_val = "0.00"; 
     geometry_msgs::Twist twist_msg;
     nav_msgs::Odometry current_odom;
 
 public:
     RobotGUI() {
-        // Initialize Subscribers and Publishers
         info_sub = nh.subscribe("/robot_info", 10, &RobotGUI::infoCallback, this);
         odom_sub = nh.subscribe("/cooper_1/odom", 10, &RobotGUI::odomCallback, this);
         cmd_pub = nh.advertise<geometry_msgs::Twist>("/cooper_1/cmd_vel", 10);
         
-        cvui::init("Robot Control Center");
+         dist_client = nh.serviceClient<std_srvs::Trigger>("/get_distance");
         
-        // Ensure velocities start at zero
+        cvui::init("Robot Control Center");
         twist_msg.linear.x = 0.0;
         twist_msg.angular.z = 0.0;
     }
@@ -41,44 +43,47 @@ public:
     }
 
     void run() {
-        // Frame sized for Info, Teleop, and Position
-        cv::Mat frame = cv::Mat(600, 450, CV_8UC3);
+        
+        cv::Mat frame = cv::Mat(700, 450, CV_8UC3);
 
         while (ros::ok()) {
             frame = cv::Scalar(49, 52, 49);
 
-            // --- 1. GENERAL INFO AREA ---
+            // --- 1. GENERAL INFO ---
             cvui::window(frame, 20, 20, 410, 100, "General Robot Info");
             cvui::printf(frame, 40, 60, 0.4, 0xffffff, "Status: %s", display_text.c_str());
 
-            // --- 2. TELEOPERATION & VELOCITY DISPLAY ---
-            cvui::window(frame, 20, 140, 410, 280, "Teleoperation & Velocities");
-            
+            // --- 2. TELEOPERATION ---
+            cvui::window(frame, 20, 140, 410, 250, "Teleoperation");
             if (cvui::button(frame, 160, 180, "  Forward  ")) twist_msg.linear.x += 0.1;
             if (cvui::button(frame, 160, 280, "  Backward ")) twist_msg.linear.x -= 0.1;
             if (cvui::button(frame, 60, 230, " Left ")) twist_msg.angular.z += 0.1;
             if (cvui::button(frame, 260, 230, " Right ")) twist_msg.angular.z -= 0.1;
-            
-            // STOP button with correct parameters for color
             if (cvui::button(frame, 160, 230, " STOP ", 0.4, 0xff0000)) {
-                twist_msg.linear.x = 0.0; 
-                twist_msg.angular.z = 0.0;
+                twist_msg.linear.x = 0.0; twist_msg.angular.z = 0.0;
             }
 
-            cvui::printf(frame, 40, 360, 0.4, 0x00ffff, "Linear Velocity: %.2f m/s", twist_msg.linear.x);
-            cvui::printf(frame, 40, 385, 0.4, 0x00ffff, "Angular Velocity: %.2f rad/s", twist_msg.angular.z);
+            // --- 3. POSITION ---
+            cvui::window(frame, 20, 410, 410, 120, "Robot Position");
+            cvui::printf(frame, 40, 450, 0.4, 0x00ff00, "X: %.2f", current_odom.pose.pose.position.x);
+            cvui::printf(frame, 40, 475, 0.4, 0x00ff00, "Y: %.2f", current_odom.pose.pose.position.y);
+            cvui::printf(frame, 40, 500, 0.4, 0x00ff00, "Z: %.2f", current_odom.pose.pose.position.z);
 
-            // --- 3. ROBOT POSITION (ODOMETRY) ---
-            cvui::window(frame, 20, 440, 410, 120, "Robot Position (Odometry)");
-            cvui::printf(frame, 40, 480, 0.4, 0x00ff00, "X: %.4f", current_odom.pose.pose.position.x);
-            cvui::printf(frame, 40, 505, 0.4, 0x00ff00, "Y: %.4f", current_odom.pose.pose.position.y);
-            cvui::printf(frame, 40, 530, 0.4, 0x00ff00, "Z: %.4f", current_odom.pose.pose.position.z);
+            // --- 4. DISTANCE SERVICE BUTTON 
+            cvui::window(frame, 20, 550, 410, 100, "Distance Traveled");
+            if (cvui::button(frame, 40, 600, "Get Distance")) {
+                std_srvs::Trigger srv;
+                if (dist_client.call(srv)) {
+                    distance_val = srv.response.message; 
+                } else {
+                    distance_val = "Service Offline";
+                }
+            }
+            cvui::printf(frame, 200, 610, 0.4, 0xffffff, "Result: %s", distance_val.c_str());
 
-            // Publish commands and update GUI
             cmd_pub.publish(twist_msg);
             cvui::update();
             cv::imshow("Robot Control Center", frame);
-            
             if (cv::waitKey(20) == 27) break;
             ros::spinOnce();
         }
