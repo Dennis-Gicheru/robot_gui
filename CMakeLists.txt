@@ -5,6 +5,7 @@ find_package(catkin REQUIRED COMPONENTS
   roscpp
   robotinfo_msgs
   geometry_msgs
+  nav_msgs
 )
 
 find_package(OpenCV REQUIRED)
